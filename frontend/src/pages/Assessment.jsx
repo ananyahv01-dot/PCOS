@@ -243,7 +243,7 @@ export default function Assessment() {
 
         <div className="card">
           <h2 className="font-semibold text-slate-800">
-            Ovarian ultrasound <span className="font-normal text-slate-500">(optional)</span>
+            Ovarian ultrasound 
           </h2>
           <p className="mt-1 text-sm text-slate-500">
             If you have a pelvic ultrasound scan, upload the image. It is
