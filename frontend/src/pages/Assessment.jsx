@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ImagePlus, Loader2, Send, X } from "lucide-react";
-import { predict, predictWithUltrasound } from "../api.js";
+import { AlertCircle, ImagePlus, Loader2, Send, X } from "lucide-react";
+import { checkUltrasound, predict, predictWithUltrasound } from "../api.js";
 import { imageToDataUrl } from "../report.js";
 import Disclaimer from "../components/Disclaimer.jsx";
 import { useAuth } from "../auth.jsx";
@@ -74,6 +74,8 @@ export default function Assessment() {
   const [preview, setPreview] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [ultrasoundError, setUltrasoundError] = useState("");
+  const [checkingUltrasound, setCheckingUltrasound] = useState(false);
   const navigate = useNavigate();
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
@@ -88,20 +90,32 @@ export default function Assessment() {
     return () => URL.revokeObjectURL(url);
   }, [ultrasound]);
 
-  const onPickUltrasound = (e) => {
+  const onPickUltrasound = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    setUltrasoundError("");
     if (!ULTRASOUND_TYPES.includes(file.type)) {
-      setError("Ultrasound must be a PNG, JPEG or WebP image.");
+      setUltrasoundError("Ultrasound must be a PNG, JPEG or WebP image.");
       return;
     }
     if (file.size > MAX_ULTRASOUND_BYTES) {
-      setError("Ultrasound image exceeds the 10 MB limit.");
+      setUltrasoundError("Ultrasound image exceeds the 10 MB limit.");
       return;
     }
-    setError("");
-    setUltrasound(file);
+    // Ask the backend whether this is an ultrasound scan before accepting it.
+    setCheckingUltrasound(true);
+    try {
+      await checkUltrasound(file);
+      setUltrasound(file);
+    } catch (err) {
+      setUltrasoundError(
+        err?.response?.data?.detail?.toString() ||
+          "Could not check the image. Is the backend running?"
+      );
+    } finally {
+      setCheckingUltrasound(false);
+    }
   };
 
   const bmi = (() => {
@@ -274,6 +288,11 @@ export default function Assessment() {
                 <X size={18} />
               </button>
             </div>
+          ) : checkingUltrasound ? (
+            <div className="mt-4 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500">
+              <Loader2 size={28} className="animate-spin text-brand-500" />
+              <span>Checking the image…</span>
+            </div>
           ) : (
             <label className="mt-4 flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500 transition hover:border-brand-400 hover:bg-brand-50/40">
               <ImagePlus size={28} className="text-brand-500" />
@@ -289,6 +308,15 @@ export default function Assessment() {
               />
             </label>
           )}
+          {ultrasoundError && (
+            <div
+              role="alert"
+              className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+            >
+              <AlertCircle size={18} className="mt-0.5 shrink-0" />
+              <span>{ultrasoundError}</span>
+            </div>
+          )}
         </div>
 
         {error && (
@@ -299,7 +327,7 @@ export default function Assessment() {
 
         <Disclaimer />
 
-        <button type="submit" className="btn-primary w-full" disabled={loading}>
+        <button type="submit" className="btn-primary w-full" disabled={loading || checkingUltrasound}>
           {loading ? (
             <>
               <Loader2 size={18} className="animate-spin" /> Analysing…

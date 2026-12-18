@@ -53,6 +53,18 @@ export const predictWithUltrasound = (payload, ultrasoundFile) => {
     .then((r) => r.data);
 };
 
+// Screen an image before submitting: rejects (400) anything that is not an
+// ultrasound scan, with the reason in `detail`.
+export const checkUltrasound = (ultrasoundFile) => {
+  const form = new FormData();
+  form.append("ultrasound", ultrasoundFile);
+  return api
+    .post("/api/ultrasound/check", form, {
+      headers: { "Content-Type": "multipart/form-data" },
+    })
+    .then((r) => r.data);
+};
+
 // ---- Providers (doctors & counselors) -------------------------------------
 export const getProviders = () => api.get("/api/providers").then((r) => r.data);
 

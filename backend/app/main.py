@@ -21,6 +21,7 @@ Endpoints
 GET  /api/health
 POST /api/predict                  run a risk assessment (optionally authenticated)
 POST /api/predict-with-ultrasound  same, multipart, with an optional ultrasound image
+POST /api/ultrasound/check  screen an image: 400 if it is not an ultrasound scan
 GET  /api/assessments/{id}/ultrasound  the ultrasound image saved with an assessment
 POST /api/auth/register            patient self-registration
 POST /api/auth/login               login for any role
@@ -316,6 +317,41 @@ def predict(payload: AssessmentInput,
     return _run_assessment(payload.model_dump(), user)
 
 
+NOT_ULTRASOUND_DETAIL = (
+    "This image does not look like an ovarian ultrasound scan. Please upload "
+    "a greyscale pelvic ultrasound image, or leave this field empty."
+)
+
+
+async def _read_ultrasound_upload(ultrasound: UploadFile) -> bytes:
+    """Read an uploaded ultrasound and reject anything that is not a scan."""
+    if ultrasound.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported ultrasound file. Upload a PNG, JPEG or WebP image.",
+        )
+    image_bytes = await ultrasound.read()
+    if len(image_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="Ultrasound image exceeds the 10 MB limit.")
+    if not ultrasound_store.available:
+        raise HTTPException(status_code=503, detail="Ultrasound model is not available.")
+    try:
+        Image.open(io.BytesIO(image_bytes)).verify()
+    except Exception:
+        raise HTTPException(status_code=400, detail="The ultrasound file is not a readable image.")
+    is_scan, _info = ultrasound_store.check_is_ultrasound(image_bytes)
+    if not is_scan:
+        raise HTTPException(status_code=400, detail=NOT_ULTRASOUND_DETAIL)
+    return image_bytes
+
+
+@app.post("/api/ultrasound/check")
+async def check_ultrasound(ultrasound: UploadFile = File(...)) -> dict:
+    """Screen an image before the assessment is submitted (400 if not a scan)."""
+    await _read_ultrasound_upload(ultrasound)
+    return {"is_ultrasound": True}
+
+
 @app.post("/api/predict-with-ultrasound", response_model=PredictionResponse)
 async def predict_with_ultrasound(
     payload: str = Form(..., description="AssessmentInput as a JSON string"),
@@ -329,20 +365,7 @@ async def predict_with_ultrasound(
 
     image_bytes = None
     if ultrasound is not None and ultrasound.filename:
-        if ultrasound.content_type not in ALLOWED_IMAGE_TYPES:
-            raise HTTPException(
-                status_code=400,
-                detail="Unsupported ultrasound file. Upload a PNG, JPEG or WebP image.",
-            )
-        image_bytes = await ultrasound.read()
-        if len(image_bytes) > MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=400, detail="Ultrasound image exceeds the 10 MB limit.")
-        if not ultrasound_store.available:
-            raise HTTPException(status_code=503, detail="Ultrasound model is not available.")
-        try:
-            Image.open(io.BytesIO(image_bytes)).verify()
-        except Exception:
-            raise HTTPException(status_code=400, detail="The ultrasound file is not a readable image.")
+        image_bytes = await _read_ultrasound_upload(ultrasound)
 
     ext = IMAGE_EXTENSIONS.get(ultrasound.content_type, "") if image_bytes else ""
     return _run_assessment(data, user, image_bytes, ext)
